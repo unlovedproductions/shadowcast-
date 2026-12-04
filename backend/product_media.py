@@ -23,6 +23,7 @@ except ImportError:  # pragma: no cover
     ImageDraw = None
     ImageFilter = None
 
+from url_safety import UnsafeFetchUrl, assert_safe_fetch_url, safe_httpx_get
 from visual_quality import (
     MIN_PRODUCT_SHARPNESS,
     energy_bbox,
@@ -84,14 +85,17 @@ def resolve_product_image(
     if dest.exists() and dest.stat().st_size > 0:
         return dest
     try:
-        with httpx.Client(follow_redirects=True, timeout=timeout) as client:
-            resp = client.get(url, headers={"User-Agent": "ShadowCast/1.0"})
+        assert_safe_fetch_url(url)
+        with httpx.Client(follow_redirects=False, timeout=timeout) as client:
+            resp = safe_httpx_get(client, url, headers={"User-Agent": "ShadowCast/1.0"})
             resp.raise_for_status()
             dest.write_bytes(resp.content)
         # Validate openable image
         with Image.open(dest) as im:
             im.verify()
         return dest
+    except UnsafeFetchUrl:
+        return None
     except Exception:
         try:
             if dest.exists():

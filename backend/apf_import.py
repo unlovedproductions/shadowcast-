@@ -5,6 +5,7 @@ import os
 import re
 
 from content_styles import normalize_content_style, series_name_for_style, style_requires_competitors
+from url_safety import UnsafeFetchUrl, assert_safe_fetch_url, safe_httpx_get
 
 STYLE_FROM_ANGLE = [
     (("worth it", "hype", "waste"), "worth_it_or_waste"),
@@ -229,8 +230,10 @@ def _fetch_page_html(url: str, *, timeout: float = 8.0) -> str:
     except ImportError:
         return ""
     try:
-        with httpx.Client(follow_redirects=True, timeout=timeout) as client:
-            resp = client.get(
+        assert_safe_fetch_url(url)
+        with httpx.Client(follow_redirects=False, timeout=timeout) as client:
+            resp = safe_httpx_get(
+                client,
                 url,
                 headers={
                     "User-Agent": (
@@ -245,6 +248,8 @@ def _fetch_page_html(url: str, *, timeout: float = 8.0) -> str:
             if "html" not in ctype and "text/" not in ctype and ctype:
                 return ""
             return resp.text or ""
+    except UnsafeFetchUrl:
+        return ""
     except Exception:
         return ""
 
