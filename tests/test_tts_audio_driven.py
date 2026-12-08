@@ -85,6 +85,67 @@ def test_legacy_mode_can_trim_to_llm_slot(tmp_path, monkeypatch):
     assert timing[0]["tts_duration"] <= 1.0 + 1e-6
 
 
+def test_unspeakable_segment_keeps_shared_clock(tmp_path, monkeypatch):
+    """Emoji/SSML-only text must pad silence + timing so later speech stays aligned."""
+    monkeypatch.setenv("SHADOWCAST_TTS_INTER_SEGMENT_PAUSE", "0.35")
+
+    def fake_generate(text, output_path, provider="auto", voice=None, **_kwargs):
+        assert "emoji" not in text
+        _write_silence_wav(output_path, 0.90)
+        return output_path
+
+    segments = [
+        {"text": "first spoken line", "duration": 1.0},
+        {"text": "🔥🔥🔥", "duration": 1.5},
+        {"text": "third spoken line", "duration": 1.0},
+    ]
+    out = str(tmp_path / "vo_unspeakable.mp3")
+
+    with patch("tts_generator.generate_segment_audio", side_effect=fake_generate):
+        _path, timing = generate_voiceover_for_segments(
+            segments, out, provider="gtts", audio_driven=True, apply_durations=True
+        )
+
+    assert [row["index"] for row in timing] == [0, 1, 2]
+    silent = timing[1]
+    assert silent["tts_duration"] == pytest.approx(0.0, abs=1e-6)
+    assert silent["duration"] == pytest.approx(1.5, abs=0.05)
+    assert timing[2]["start"] == pytest.approx(
+        timing[0]["duration"] + silent["duration"], abs=0.05
+    )
+    assert segments[1]["duration"] == pytest.approx(1.5, abs=0.05)
+    assert segments[2]["duration"] == pytest.approx(timing[2]["duration"], abs=0.05)
+
+
+def test_tts_failure_pads_silence_instead_of_dropping_slot(tmp_path, monkeypatch):
+    monkeypatch.setenv("SHADOWCAST_TTS_INTER_SEGMENT_PAUSE", "0.35")
+
+    def fake_generate(text, output_path, provider="auto", voice=None, **_kwargs):
+        if "boom" in text:
+            raise RuntimeError("provider down")
+        _write_silence_wav(output_path, 0.80)
+        return output_path
+
+    segments = [
+        {"text": "ok line", "duration": 1.0},
+        {"text": "boom fails", "duration": 2.0},
+        {"text": "after failure", "duration": 1.0},
+    ]
+    out = str(tmp_path / "vo_fail.mp3")
+
+    with patch("tts_generator.generate_segment_audio", side_effect=fake_generate):
+        _path, timing = generate_voiceover_for_segments(
+            segments, out, provider="gtts", audio_driven=True, apply_durations=True
+        )
+
+    assert [row["index"] for row in timing] == [0, 1, 2]
+    assert timing[1]["tts_duration"] == pytest.approx(0.0, abs=1e-6)
+    assert timing[1]["duration"] == pytest.approx(2.0, abs=0.05)
+    assert timing[2]["start"] == pytest.approx(
+        timing[0]["duration"] + timing[1]["duration"], abs=0.05
+    )
+
+
 def test_apply_timing_to_script_updates_total():
     script = {
         "format": "short_form",

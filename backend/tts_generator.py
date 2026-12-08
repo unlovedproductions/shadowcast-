@@ -380,7 +380,8 @@ def generate_segment_audio(
         product_names=product_names,
     )
     if not clean_text:
-        return output_path
+        # Callers must keep the shared VO/visual clock aligned (silence pad).
+        raise ValueError("empty speakable text after TTS prep")
 
     generator(clean_text, output_path, voice)
     return output_path
@@ -507,10 +508,92 @@ def generate_voiceover_for_segments(segments: list, output_path: str,
     chrome = chrome_gaps if chrome_gaps is not None else [0.0] * len(segments)
     energy_target: float | None = None
 
+    def _slot_gap_durations(seg_index: int) -> tuple[float, float]:
+        try:
+            trans_dur = float(gaps[seg_index]) if seg_index < len(gaps) else 0.0
+        except (TypeError, ValueError, IndexError):
+            trans_dur = 0.0
+        try:
+            chrome_dur = float(chrome[seg_index]) if seg_index < len(chrome) else 0.0
+        except (TypeError, ValueError, IndexError):
+            chrome_dur = 0.0
+        return max(0.0, trans_dur), max(0.0, chrome_dur)
+
+    def _append_clock_pads(fps: int, nchannels: int, trans_dur: float, chrome_dur: float) -> None:
+        if trans_dur > 0:
+            trans_silence = _silence_clip(trans_dur, fps, nchannels=nchannels)
+            if trans_silence:
+                audio_clips.append(trans_silence)
+        if chrome_dur > 0:
+            chrome_silence = _silence_clip(chrome_dur, fps, nchannels=nchannels)
+            if chrome_silence:
+                audio_clips.append(chrome_silence)
+
+    def _pad_silent_slot(seg_index: int, seg_text: str, llm_dur: float) -> None:
+        """Keep VO/visual clocks aligned when a segment cannot be spoken."""
+        nonlocal cumulative, leading_pending
+        fps = 44100
+        nchannels = 2
+        if audio_clips:
+            last = audio_clips[-1]
+            fps = int(getattr(last, "fps", 44100) or 44100)
+            nchannels = int(getattr(last, "nchannels", 2) or 2)
+        if leading_pending > 0:
+            lead_silence = _silence_clip(leading_pending, fps, nchannels=nchannels)
+            if lead_silence:
+                audio_clips.append(lead_silence)
+            leading_pending = 0.0
+        if audio_driven:
+            segment_duration = max(
+                llm_dur if llm_dur > 0 else target_pause,
+                _MIN_SEGMENT_DURATION,
+            )
+        else:
+            segment_duration = (
+                llm_dur if llm_dur > 0 else max(target_pause, _MIN_SEGMENT_DURATION)
+            )
+        silence = _silence_clip(segment_duration, fps, nchannels=nchannels)
+        if silence:
+            audio_clips.append(silence)
+        trans_dur, chrome_dur = _slot_gap_durations(seg_index)
+        _append_clock_pads(fps, nchannels, trans_dur, chrome_dur)
+        timing_rows.append(
+            {
+                "index": seg_index,
+                "text": seg_text,
+                "start": round(cumulative, 3),
+                "tts_duration": 0.0,
+                "pause": round(segment_duration, 3),
+                "duration": round(segment_duration, 3),
+                "transition_duration": round(trans_dur, 3),
+                "chrome_duration": round(chrome_dur, 3),
+                "llm_duration": round(llm_dur, 3) if llm_dur else None,
+            }
+        )
+        cumulative += segment_duration + trans_dur + chrome_dur
+
     try:
         for i, seg in enumerate(segments):
             text = seg.get("text", "").strip()
             if not text:
+                continue
+
+            llm_duration = 0.0
+            try:
+                llm_duration = float(seg.get("duration", 0) or 0)
+            except (TypeError, ValueError):
+                llm_duration = 0.0
+
+            speakable = prepare_tts_text(
+                text,
+                provider=provider,
+                aliases=aliases,
+                product_names=product_names,
+            )
+            if not speakable:
+                # Emoji-only / SSML-only / stripped-empty: do not drop the timing row.
+                print(f"TTS segment {i} unspeakable after prep; padding silence")
+                _pad_silent_slot(i, text, llm_duration)
                 continue
 
             suffix = ".wav" if provider in ("kokoro", "piper") else ".mp3"
@@ -536,27 +619,26 @@ def generate_voiceover_for_segments(segments: list, output_path: str,
                         fallback_tmp = tempfile.NamedTemporaryFile(suffix=".mp3", delete=False)
                         temp_files.append(fallback_tmp.name)
                         fallback_tmp.close()
-                        speakable = prepare_tts_text(
+                        fallback_speakable = prepare_tts_text(
                             text,
                             provider="gtts",
                             aliases=aliases,
                             product_names=product_names,
                         )
-                        _generate_gtts(speakable or text, fallback_tmp.name)
+                        if not fallback_speakable:
+                            raise ValueError("empty speakable text after TTS prep")
+                        _generate_gtts(fallback_speakable, fallback_tmp.name)
                         clip = AudioFileClip(fallback_tmp.name)
                         print(f"  Fell back to gTTS for segment {i}")
                     except Exception as e2:
                         print(f"  gTTS fallback also failed: {e2}")
+                        _pad_silent_slot(i, text, llm_duration)
                         continue
                 else:
+                    _pad_silent_slot(i, text, llm_duration)
                     continue
 
             tts_duration = float(clip.duration or 0.0)
-            llm_duration = 0.0
-            try:
-                llm_duration = float(seg.get("duration", 0) or 0)
-            except (TypeError, ValueError):
-                llm_duration = 0.0
 
             fps = int(getattr(clip, "fps", 44100) or 44100)
             nchannels = int(getattr(clip, "nchannels", 2) or 2)
@@ -599,25 +681,8 @@ def generate_voiceover_for_segments(segments: list, output_path: str,
             # Visual timeline inserts real transition clips AFTER the segment slot.
             # Pad VO and advance the shared clock; do not fold into segment duration
             # (that would double-count once the renderer also appends the transition).
-            try:
-                trans_dur = float(gaps[i]) if i < len(gaps) else 0.0
-            except (TypeError, ValueError, IndexError):
-                trans_dur = 0.0
-            trans_dur = max(0.0, trans_dur)
-            if trans_dur > 0:
-                trans_silence = _silence_clip(trans_dur, fps, nchannels=nchannels)
-                if trans_silence:
-                    audio_clips.append(trans_silence)
-
-            try:
-                chrome_dur = float(chrome[i]) if i < len(chrome) else 0.0
-            except (TypeError, ValueError, IndexError):
-                chrome_dur = 0.0
-            chrome_dur = max(0.0, chrome_dur)
-            if chrome_dur > 0:
-                chrome_silence = _silence_clip(chrome_dur, fps, nchannels=nchannels)
-                if chrome_silence:
-                    audio_clips.append(chrome_silence)
+            trans_dur, chrome_dur = _slot_gap_durations(i)
+            _append_clock_pads(fps, nchannels, trans_dur, chrome_dur)
 
             row = {
                 "index": i,
