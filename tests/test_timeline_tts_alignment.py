@@ -17,6 +17,7 @@ from tts_generator import (
     transition_gaps_for_script,
 )
 from video_claims import (
+    LONG_BROLL_PAD_SECONDS,
     LONG_CHAPTER_CARD_SECONDS,
     LONG_COMMENT_PROMPT_SECONDS,
     SHORT_FORM,
@@ -85,7 +86,8 @@ def test_tts_starts_match_segment_events_with_transitions(tmp_path, monkeypatch)
     )
 
 
-def test_long_form_no_false_transition_between_chapters():
+def test_long_form_no_false_transition_between_chapters(monkeypatch):
+    monkeypatch.setenv("SHADOWCAST_BROLL", "0")
     script = {
         "format": LONG_FORM,
         "chapters": [
@@ -120,6 +122,7 @@ def test_long_form_no_false_transition_between_chapters():
 
 
 def test_generate_voiceover_for_script_uses_chapter_local_gaps(tmp_path, monkeypatch):
+    monkeypatch.setenv("SHADOWCAST_BROLL", "0")
     monkeypatch.setenv("SHADOWCAST_TTS_INTER_SEGMENT_PAUSE", "0.35")
 
     def fake_generate(text, output_path, provider="auto", voice=None, **_kwargs):
@@ -165,6 +168,7 @@ def test_generate_voiceover_for_script_uses_chapter_local_gaps(tmp_path, monkeyp
 
 
 def test_long_form_tts_starts_match_segment_events_with_chrome(tmp_path, monkeypatch):
+    monkeypatch.setenv("SHADOWCAST_BROLL", "0")
     monkeypatch.setenv("SHADOWCAST_TTS_INTER_SEGMENT_PAUSE", "0.35")
 
     def fake_generate(text, output_path, provider="auto", voice=None, **_kwargs):
@@ -204,3 +208,59 @@ def test_long_form_tts_starts_match_segment_events_with_chrome(tmp_path, monkeyp
     chrome_kinds = {c["kind"] for c in timeline["chrome_events"]}
     assert "chapter_card" in chrome_kinds
     assert "comment_prompt" in chrome_kinds
+
+
+def test_long_form_broll_pads_stay_on_shared_tts_clock(tmp_path, monkeypatch):
+    """B-roll after each chapter card must advance VO/timeline together (no A/V drift)."""
+    monkeypatch.setenv("SHADOWCAST_BROLL", "1")
+    monkeypatch.setenv("SHADOWCAST_TTS_INTER_SEGMENT_PAUSE", "0.35")
+
+    def fake_generate(text, output_path, provider="auto", voice=None, **_kwargs):
+        _write_silence_wav(output_path, 0.5)
+        return output_path
+
+    script = {
+        "hook_type": "curiosity",
+        "format": LONG_FORM,
+        "chapters": [
+            {
+                "chapter_name": "Pros",
+                "segments": [
+                    {"text": "first", "transition_to_next": "glitch"},
+                    {"text": "second", "transition_to_next": "fade"},
+                ],
+            },
+            {
+                "chapter_name": "Cons",
+                "segments": [
+                    {"text": "third", "transition_to_next": "zoom"},
+                    {"text": "fourth"},
+                ],
+            },
+        ],
+    }
+
+    leading = LONG_CHAPTER_CARD_SECONDS + LONG_BROLL_PAD_SECONDS
+    assert leading_chrome_for_script(script) == pytest.approx(leading)
+    assert chrome_gaps_for_script(script) == pytest.approx(
+        [
+            0.0,
+            LONG_CHAPTER_CARD_SECONDS + LONG_BROLL_PAD_SECONDS,
+            0.0,
+            LONG_COMMENT_PROMPT_SECONDS,
+        ]
+    )
+
+    with patch("tts_generator.generate_segment_audio", side_effect=fake_generate):
+        _path, timing = generate_voiceover_for_script(script, str(tmp_path), provider="gtts")
+
+    timeline = build_render_timeline(script, LONG_FORM)
+    intro = float(timeline["intro_seconds"])
+    broll_events = [c for c in timeline["chrome_events"] if c["kind"] == "broll_pad"]
+    assert len(broll_events) == 2
+    assert all(c["duration"] == pytest.approx(LONG_BROLL_PAD_SECONDS) for c in broll_events)
+    # First speech after intro + chapter card + broll pad.
+    assert timeline["segment_events"][0]["start"] == pytest.approx(intro + leading)
+    assert len(timing) == len(timeline["segment_events"])
+    for row, event in zip(timing, timeline["segment_events"]):
+        assert intro + float(row["start"]) == pytest.approx(float(event["start"]), abs=0.05)
