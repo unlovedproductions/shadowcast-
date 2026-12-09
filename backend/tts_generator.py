@@ -27,6 +27,7 @@ from video_claims import (
     LONG_CHAPTER_CARD_SECONDS,
     LONG_COMMENT_PROMPT_SECONDS,
     _transition_duration,
+    long_form_broll_pad_seconds,
 )
 
 
@@ -109,9 +110,9 @@ def transition_gaps_for_script(script: dict) -> list[float]:
 
 
 def leading_chrome_for_script(script: dict) -> float:
-    """Chapter-card silence before first long-form speech (intro is separate)."""
+    """Chapter-card (+ optional B-roll) silence before first long-form speech (intro is separate)."""
     if script.get("chapters"):
-        return float(LONG_CHAPTER_CARD_SECONDS)
+        return float(LONG_CHAPTER_CARD_SECONDS) + float(long_form_broll_pad_seconds())
     return 0.0
 
 
@@ -119,8 +120,8 @@ def chrome_gaps_for_script(script: dict) -> list[float]:
     """
     Per-segment chrome silence after each flat segment matching build_render_timeline.
 
-    Mid-video comment prompt and the next chapter card land after a chapter's
-    last segment — same insertion points as build_render_timeline for LONG_FORM.
+    Mid-video comment prompt and the next chapter card (+ optional B-roll) land after
+    a chapter's last segment — same insertion points as build_render_timeline for LONG_FORM.
     """
     chapters = script.get("chapters")
     if not chapters:
@@ -129,6 +130,7 @@ def chrome_gaps_for_script(script: dict) -> list[float]:
     gaps: list[float] = []
     engagement_inserted = False
     n_chapters = len(chapters)
+    broll_pad = float(long_form_broll_pad_seconds())
     for ch_idx, chapter in enumerate(chapters):
         segs = list(chapter.get("segments", []))
         for idx in range(len(segs)):
@@ -138,7 +140,7 @@ def chrome_gaps_for_script(script: dict) -> list[float]:
                     after += float(LONG_COMMENT_PROMPT_SECONDS)
                     engagement_inserted = True
                 if ch_idx < n_chapters - 1:
-                    after += float(LONG_CHAPTER_CARD_SECONDS)
+                    after += float(LONG_CHAPTER_CARD_SECONDS) + broll_pad
             gaps.append(after)
     return gaps
 

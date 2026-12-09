@@ -41,7 +41,8 @@ def test_build_render_timeline_short_includes_transitions():
     assert timeline["total_duration"] == pytest.approx(expected_timeline_duration(script, SHORT_FORM))
 
 
-def test_build_render_timeline_long_sfx_offsets_include_chapter_cards():
+def test_build_render_timeline_long_sfx_offsets_include_chapter_cards(monkeypatch):
+    monkeypatch.setenv("SHADOWCAST_BROLL", "0")
     script = {
         "format": LONG_FORM,
         "chapters": [

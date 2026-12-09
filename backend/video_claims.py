@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Iterable
 
 from content_styles import normalize_content_style
+from broll import broll_enabled
 
 
 SHORT_FORM = "short_form"
@@ -49,9 +50,16 @@ SHORT_SUBSCRIBE_SECONDS = 2.0
 
 LONG_INTRO_SECONDS = 3.0
 LONG_CHAPTER_CARD_SECONDS = 2.5
+# Optional stock B-roll pad after each chapter card (must match make_broll_clip duration).
+LONG_BROLL_PAD_SECONDS = 2.0
 LONG_COMMENT_PROMPT_SECONDS = 3.0
 LONG_SUBSCRIBE_SECONDS = 3.0
 LONG_OUTRO_SECONDS = 3.0
+
+
+def long_form_broll_pad_seconds() -> float:
+    """Seconds of post-chapter-card B-roll on the shared VO/visual clock (0 when disabled)."""
+    return float(LONG_BROLL_PAD_SECONDS) if broll_enabled() else 0.0
 
 SHORT_SUBSCRIBE_THRESHOLD_SEGMENTS = 5
 
@@ -224,11 +232,22 @@ def build_render_timeline(script: dict, fmt: str) -> dict:
     chrome_events.append({"kind": "intro", "start": 0.0, "duration": LONG_INTRO_SECONDS})
     chapters = list(script.get("chapters", []))
     engagement_inserted = False
+    broll_pad = long_form_broll_pad_seconds()
     for ch_idx, chapter in enumerate(chapters):
         chrome_events.append(
             {"kind": "chapter_card", "start": t, "duration": LONG_CHAPTER_CARD_SECONDS, "chapter_index": ch_idx}
         )
         t += LONG_CHAPTER_CARD_SECONDS
+        if broll_pad > 0:
+            chrome_events.append(
+                {
+                    "kind": "broll_pad",
+                    "start": t,
+                    "duration": broll_pad,
+                    "chapter_index": ch_idx,
+                }
+            )
+            t += broll_pad
         segments = list(chapter.get("segments", []))
         for idx, seg in enumerate(segments):
             seg_dur = _segment_duration(seg, 4.0)

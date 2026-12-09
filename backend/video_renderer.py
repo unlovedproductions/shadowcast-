@@ -77,7 +77,13 @@ from comparison_layouts import (
     render_winner_reveal,
 )
 from content_styles import normalize_content_style
-from video_claims import SHORT_FORM, LONG_FORM, build_render_timeline
+from video_claims import (
+    SHORT_FORM,
+    LONG_FORM,
+    LONG_BROLL_PAD_SECONDS,
+    build_render_timeline,
+    long_form_broll_pad_seconds,
+)
 
 from kinetic_effects import (
     create_word_by_word_clip,
@@ -1446,13 +1452,18 @@ def _render_long_form_video_impl(
         all_clips.append(chapter_clip)
 
         # Optional stock B-roll pad between chapter title and first segment.
-        broll_clip = make_broll_clip(
-            section_type,
-            duration=2.0,
-            width=WIDTH,
-            height=HEIGHT,
-        )
-        if broll_clip is not None:
+        # Duration is on the shared timeline (build_render_timeline / TTS chrome);
+        # if stock load fails, hold the chapter card so the clock still matches.
+        broll_pad = long_form_broll_pad_seconds()
+        if broll_pad > 0:
+            broll_clip = make_broll_clip(
+                section_type,
+                duration=broll_pad or LONG_BROLL_PAD_SECONDS,
+                width=WIDTH,
+                height=HEIGHT,
+            )
+            if broll_clip is None:
+                broll_clip = ImageClip(chapter_frame, duration=broll_pad)
             all_clips.append(broll_clip)
 
         rendered_frames = []

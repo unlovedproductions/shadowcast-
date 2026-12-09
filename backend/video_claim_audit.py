@@ -26,6 +26,7 @@ from video_claims import (
     SHORT_SUBSCRIBE_SECONDS,
     SHORT_SUBSCRIBE_THRESHOLD_SEGMENTS,
     expected_timeline_duration,
+    long_form_broll_pad_seconds,
     missing_optional_layouts,
     missing_required_layouts,
     sum_segment_durations,
@@ -427,7 +428,12 @@ def _tts_expected_timeline(tts_total: float, script: dict[str, Any], fmt: str) -
         return total
 
     chapters = script.get("chapters") or []
-    total = LONG_INTRO_SECONDS + tts_total + (LONG_CHAPTER_CARD_SECONDS * len(chapters))
+    broll_pad = long_form_broll_pad_seconds()
+    total = (
+        LONG_INTRO_SECONDS
+        + tts_total
+        + ((LONG_CHAPTER_CARD_SECONDS + broll_pad) * len(chapters))
+    )
     if chapters:
         total += LONG_COMMENT_PROMPT_SECONDS + LONG_SUBSCRIBE_SECONDS + LONG_OUTRO_SECONDS
     return total
