@@ -517,9 +517,7 @@ def generate_voiceover_for_segments(segments: list, output_path: str,
                 llm_duration = 0.0
 
             if not text:
-                # Empty layout beats still occupy the visual timeline — pad VO so
-                # later speech stays on the shared clock (PR #24 covers stripped/
-                # failed TTS for non-empty text; this is the empty-text gap).
+                # Empty layout beats still occupy the visual timeline — pad VO.
                 fps = 44100
                 nchannels = 2
                 if audio_clips:
