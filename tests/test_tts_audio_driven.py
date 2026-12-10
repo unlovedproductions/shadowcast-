@@ -67,6 +67,37 @@ def test_audio_driven_sets_duration_from_speech_plus_pause(tmp_path, monkeypatch
     )
 
 
+def test_empty_text_segment_keeps_shared_clock(tmp_path, monkeypatch):
+    """Whitespace/empty layout beats must pad silence so later speech stays aligned."""
+    monkeypatch.setenv("SHADOWCAST_TTS_INTER_SEGMENT_PAUSE", "0.35")
+
+    def fake_generate(text, output_path, provider="auto", voice=None, **_kwargs):
+        assert text.strip()
+        _write_silence_wav(output_path, 0.90)
+        return output_path
+
+    segments = [
+        {"text": "first spoken line", "duration": 1.0},
+        {"text": "   ", "duration": 2.5},
+        {"text": "third spoken line", "duration": 1.0},
+    ]
+    out = str(tmp_path / "vo_empty.mp3")
+
+    with patch("tts_generator.generate_segment_audio", side_effect=fake_generate):
+        _path, timing = generate_voiceover_for_segments(
+            segments, out, provider="gtts", audio_driven=True, apply_durations=True
+        )
+
+    assert [row["index"] for row in timing] == [0, 1, 2]
+    silent = timing[1]
+    assert silent["tts_duration"] == pytest.approx(0.0, abs=1e-6)
+    assert silent["duration"] == pytest.approx(2.5, abs=0.05)
+    assert timing[2]["start"] == pytest.approx(
+        timing[0]["duration"] + silent["duration"], abs=0.05
+    )
+    assert segments[1]["duration"] == pytest.approx(2.5, abs=0.05)
+
+
 def test_legacy_mode_can_trim_to_llm_slot(tmp_path, monkeypatch):
     monkeypatch.setenv("SHADOWCAST_TTS_INTER_SEGMENT_PAUSE", "0.08")
 
