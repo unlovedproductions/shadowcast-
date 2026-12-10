@@ -510,7 +510,71 @@ def generate_voiceover_for_segments(segments: list, output_path: str,
     try:
         for i, seg in enumerate(segments):
             text = seg.get("text", "").strip()
+            llm_duration = 0.0
+            try:
+                llm_duration = float(seg.get("duration", 0) or 0)
+            except (TypeError, ValueError):
+                llm_duration = 0.0
+
             if not text:
+                # Empty layout beats still occupy the visual timeline — pad VO.
+                fps = 44100
+                nchannels = 2
+                if audio_clips:
+                    last = audio_clips[-1]
+                    fps = int(getattr(last, "fps", 44100) or 44100)
+                    nchannels = int(getattr(last, "nchannels", 2) or 2)
+                if leading_pending > 0:
+                    lead_silence = _silence_clip(leading_pending, fps, nchannels=nchannels)
+                    if lead_silence:
+                        audio_clips.append(lead_silence)
+                    leading_pending = 0.0
+                if audio_driven:
+                    segment_duration = max(
+                        llm_duration if llm_duration > 0 else target_pause,
+                        _MIN_SEGMENT_DURATION,
+                    )
+                else:
+                    segment_duration = (
+                        llm_duration
+                        if llm_duration > 0
+                        else max(target_pause, _MIN_SEGMENT_DURATION)
+                    )
+                silence = _silence_clip(segment_duration, fps, nchannels=nchannels)
+                if silence:
+                    audio_clips.append(silence)
+                try:
+                    trans_dur = float(gaps[i]) if i < len(gaps) else 0.0
+                except (TypeError, ValueError, IndexError):
+                    trans_dur = 0.0
+                trans_dur = max(0.0, trans_dur)
+                if trans_dur > 0:
+                    trans_silence = _silence_clip(trans_dur, fps, nchannels=nchannels)
+                    if trans_silence:
+                        audio_clips.append(trans_silence)
+                try:
+                    chrome_dur = float(chrome[i]) if i < len(chrome) else 0.0
+                except (TypeError, ValueError, IndexError):
+                    chrome_dur = 0.0
+                chrome_dur = max(0.0, chrome_dur)
+                if chrome_dur > 0:
+                    chrome_silence = _silence_clip(chrome_dur, fps, nchannels=nchannels)
+                    if chrome_silence:
+                        audio_clips.append(chrome_silence)
+                timing_rows.append(
+                    {
+                        "index": i,
+                        "text": text,
+                        "start": round(cumulative, 3),
+                        "tts_duration": 0.0,
+                        "pause": round(segment_duration, 3),
+                        "duration": round(segment_duration, 3),
+                        "transition_duration": round(trans_dur, 3),
+                        "chrome_duration": round(chrome_dur, 3),
+                        "llm_duration": round(llm_duration, 3) if llm_duration else None,
+                    }
+                )
+                cumulative += segment_duration + trans_dur + chrome_dur
                 continue
 
             suffix = ".wav" if provider in ("kokoro", "piper") else ".mp3"
@@ -552,11 +616,6 @@ def generate_voiceover_for_segments(segments: list, output_path: str,
                     continue
 
             tts_duration = float(clip.duration or 0.0)
-            llm_duration = 0.0
-            try:
-                llm_duration = float(seg.get("duration", 0) or 0)
-            except (TypeError, ValueError):
-                llm_duration = 0.0
 
             fps = int(getattr(clip, "fps", 44100) or 44100)
             nchannels = int(getattr(clip, "nchannels", 2) or 2)
