@@ -1162,6 +1162,18 @@ def _field_blank(value) -> bool:
     return not str(value).strip()
 
 
+def apply_completeness_sanitization(product: dict, assessment: dict) -> None:
+    """Copy assess sanitization (cleared portal CTAs) onto the generate product.
+
+    `assess_product_completeness` clears non-buyer affiliate URLs on a working
+    `product_info` copy. Generate/CSV must call this or those portal URLs remain
+    in scripts and posting packages.
+    """
+    sanitized = assessment.get("product_info") if isinstance(assessment, dict) else None
+    if isinstance(sanitized, dict) and "affiliate_link" in sanitized:
+        product["affiliate_link"] = sanitized.get("affiliate_link") or ""
+
+
 def assess_product_completeness(product: dict, content_style: str | None = None) -> dict:
     """Return blocking gaps and warnings for generate/import readiness."""
     info = as_snake_product_info(product)
@@ -1185,6 +1197,9 @@ def assess_product_completeness(product: dict, content_style: str | None = None)
 
     affiliate = str(info.get("affiliate_link") or "").strip()
     if _is_non_buyer_affiliate_url(affiliate):
+        # Clear portal/marketplace CTAs on the working info copy. Callers that
+        # feed generate/CSV must apply this sanitized value — discarding it
+        # leaves login-walled Digistore URLs in published scripts.
         info["affiliate_link"] = ""
         affiliate = ""
     if affiliate.lower() in _PLACEHOLDER_AFFILIATE:
@@ -1245,6 +1260,9 @@ def assess_product_completeness(product: dict, content_style: str | None = None)
         "warnings": warnings,
         "content_style": style,
         "product_name": name,
+        # Sanitized snake fields (portal affiliate_link cleared). Generate must
+        # copy these onto the product dict — assess alone must not be a no-op.
+        "product_info": info,
     }
     if image_diag:
         result["image_resolve"] = {

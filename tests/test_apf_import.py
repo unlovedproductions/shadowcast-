@@ -404,6 +404,8 @@ def test_rejects_digistore_marketplace_affiliate_url():
         }
     )
     assert "affiliate_link" in assessment["warnings"]
+    # Sanitized copy must clear the portal CTA so generate callers can apply it.
+    assert assessment["product_info"]["affiliate_link"] == ""
 
 
 def test_keeps_real_digistore_buyer_affiliate_url():
