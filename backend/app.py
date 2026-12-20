@@ -82,6 +82,7 @@ from content_styles import (
 )
 from script_postprocessor import enrich_script
 from apf_import import (
+    apply_completeness_sanitization,
     assess_product_completeness,
     as_snake_product_info,
     dedupe_products_by_name,
@@ -1085,6 +1086,8 @@ def _completeness_gate(product: dict, content_style: str | None = None) -> list[
                 "content_style": assessment["content_style"],
             },
         )
+    # Persist assess sanitization onto the generate product (portal CTAs).
+    apply_completeness_sanitization(product, assessment)
     return assessment["warnings"]
 
 
