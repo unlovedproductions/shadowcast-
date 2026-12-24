@@ -10,7 +10,8 @@ from fastapi.testclient import TestClient
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 
 from app import app  # noqa: E402
-from path_safety import OUTPUT_BASE, _safe_job_file  # noqa: E402
+from path_safety import OUTPUT_BASE, _safe_job_file, _safe_under_root  # noqa: E402
+from app import FRONTEND_DIR  # noqa: E402
 from credentials_store import (  # noqa: E402
     DEFAULT_STORE_DIR,
     CredentialsStore,
@@ -84,6 +85,40 @@ def test_download_rejects_traversal(client, tmp_path, monkeypatch):
     (outside / "youtube.json").write_text("secret", encoding="utf-8")
     res = client.get("/api/download/job1/../credentials/youtube.json")
     assert res.status_code == 404
+
+
+def test_safe_under_root_blocks_traversal(tmp_path):
+    root = tmp_path / "frontend"
+    root.mkdir()
+    (root / "ok.txt").write_text("ok", encoding="utf-8")
+    secret = tmp_path / "backend"
+    secret.mkdir()
+    (secret / ".env").write_text("INTERNAL_SERVICE_SECRET=leak", encoding="utf-8")
+
+    assert _safe_under_root(root, "ok.txt").read_text(encoding="utf-8") == "ok"
+    assert _safe_under_root(root, "../backend/.env") is None
+    assert _safe_under_root(root, "/etc/passwd") is None
+    assert _safe_under_root(root, "") is None
+
+
+def test_spa_catch_all_rejects_path_traversal(client):
+    """Encoded .. must not escape FRONTEND_DIR into backend secrets/source."""
+    env_example = (FRONTEND_DIR.parent / "backend" / ".env.example").resolve()
+    assert env_example.is_file()
+    leaked = env_example.read_text(encoding="utf-8")[:40]
+    assert leaked
+
+    for path in (
+        "/%2e%2e/backend/.env.example",
+        "/../backend/.env.example",
+        "/..%2fbackend/.env.example",
+    ):
+        res = client.get(path)
+        assert res.status_code == 200
+        body = res.text
+        assert leaked not in body
+        assert "INTERNAL_SERVICE_SECRET" not in body
+        assert "<!DOCTYPE html>" in body or "<html" in body.lower()
 
 
 def test_cors_allow_all_refused_at_runtime():

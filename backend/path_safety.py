@@ -12,6 +12,17 @@ OUTPUT_BASE.mkdir(exist_ok=True)
 _PROTECTED_OUTPUT_NAMES = frozenset({"credentials"})
 
 
+def _safe_under_root(root: Path, rel_path: str) -> Path | None:
+    """Resolve rel_path under root; return None on absolute/empty/traversal escapes."""
+    if not rel_path or Path(rel_path).is_absolute():
+        return None
+    root_resolved = root.resolve()
+    candidate = (root / rel_path).resolve()
+    if not candidate.is_relative_to(root_resolved):
+        return None
+    return candidate
+
+
 def _safe_job_file(job_id: str, rel_path: str) -> Path:
     """Resolve a job-relative file under OUTPUT_BASE; reject traversal and protected names."""
     if (
