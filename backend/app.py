@@ -379,7 +379,7 @@ async def security_headers_and_rate_limit(request: Request, call_next):
     return response
 
 
-from path_safety import OUTPUT_BASE, _PROTECTED_OUTPUT_NAMES, _safe_job_file
+from path_safety import OUTPUT_BASE, _PROTECTED_OUTPUT_NAMES, _safe_job_file, _safe_under_root
 from job_store import (
     JobCancelled,
     _add_job_warning,
@@ -2955,8 +2955,8 @@ if (FRONTEND_DIR / "index.html").exists():
 
     @app.get("/{full_path:path}")
     async def serve_frontend(full_path: str):
-        file_path = FRONTEND_DIR / full_path
-        if file_path.exists() and file_path.is_file():
+        file_path = _safe_under_root(FRONTEND_DIR, full_path)
+        if file_path is not None and file_path.is_file():
             if file_path.name == "index.html":
                 return _serve_index_html()
             return FileResponse(str(file_path))
